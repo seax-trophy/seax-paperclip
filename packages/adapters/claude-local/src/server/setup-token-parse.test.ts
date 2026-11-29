@@ -367,6 +367,40 @@ describe("parseSetupTokenPrompt", () => {
     expect(parseSetupTokenPrompt(completeOutput(withKey))).toBeNull();
   });
 
+  describe("2.1.330 opaque authorization request", () => {
+    // `claude` 2.1.330 prints the authorization URL with one opaque request
+    // reference as the whole query, instead of the OAuth parameters. The fixture
+    // is the raw PTY capture of `claude setup-token` 2.1.330 with the reference
+    // replaced by a synthetic value of the same length.
+    const OPAQUE_REF = "IFakeOpaqueRequestRef0123456789abcdefghijklm";
+    const OPAQUE_URL = `https://claude.ai/oauth/authorize?${OPAQUE_REF}`;
+
+    it("returns the opaque URL and prompt from the raw 2.1.330 capture", () => {
+      const result = parseSetupTokenPrompt(readFixture("setup-token-2.1.330.ansi"));
+      expect(result?.url).toBe(OPAQUE_URL);
+      expect(result?.prompt).toBe(SETUP_TOKEN_PROMPT);
+    });
+
+    it("accepts the opaque reference on the claude.com path", () => {
+      const url = `https://claude.com/cai/oauth/authorize?${OPAQUE_REF}`;
+      expect(parseSetupTokenPrompt(completeOutput(url))?.url).toBe(url);
+    });
+
+    it.each([
+      ["a wrong host", `https://claude.example/oauth/authorize?${OPAQUE_REF}`],
+      ["a wrong path", `https://claude.ai/oauth/other?${OPAQUE_REF}`],
+      ["a reference that is too short", "https://claude.ai/oauth/authorize?Ishort"],
+      ["a reference with an invalid character", `https://claude.ai/oauth/authorize?${OPAQUE_REF}.x`],
+      ["a reference with a value", `https://claude.ai/oauth/authorize?${OPAQUE_REF}=x`],
+      ["a second key", `https://claude.ai/oauth/authorize?${OPAQUE_REF}&state=x`],
+      ["a fragment", `https://claude.ai/oauth/authorize?${OPAQUE_REF}#x`],
+      ["an API-key prefix", "https://claude.ai/oauth/authorize?sk-ant-0123456789abcdefghijklmnop"],
+      ["a reference over the length cap", `https://claude.ai/oauth/authorize?${"a".repeat(257)}`],
+    ])("returns null for %s", (_name, url) => {
+      expect(parseSetupTokenPrompt(completeOutput(url))).toBeNull();
+    });
+  });
+
   it("skips the 2.1.291 copy hint between the URL and the prompt", () => {
     const hint = chaSpaced("Hold Shift while selecting to use your terminal's native copy".split(" "));
     const text = [PREAMBLE_LINE, hardWrap(CLAUDE_COM_URL, 130), "", hint, "", "", PROMPT_LINE].join("\n");

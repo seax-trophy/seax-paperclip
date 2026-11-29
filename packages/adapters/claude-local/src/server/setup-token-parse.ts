@@ -78,6 +78,13 @@ export const SETUP_TOKEN_URL_QUERY_KEYS = [
   "state",
 ] as const;
 
+// The opaque authorization request reference. `claude` 2.1.330 prints the
+// authorization URL with this reference as the whole query (`?<reference>`, no
+// `=` and no `&`) instead of the OAuth parameters. The reference binds the whole
+// raw query: URL-safe base64 characters only, 32 to 256 characters long. The
+// origin-and-path pin, the API-key check, and the URL shape checks still apply.
+const OPAQUE_REQUEST_REF_RE = /^[A-Za-z0-9_-]{32,256}$/;
+
 // The set form of the required query keys. The parser uses it to sort a key into
 // a required key or an added key.
 const SETUP_TOKEN_CORE_KEY_SET = new Set<string>(SETUP_TOKEN_URL_QUERY_KEYS);
@@ -329,6 +336,16 @@ function hasValidQuery(parsed: URL): boolean {
 }
 
 /**
+ * Returns true when the raw `search` of the authorization URL is one opaque
+ * request reference (the `claude` 2.1.330 form). It reads the raw search, not
+ * the decoded parameters, so a percent-encoded or multi-key query never matches.
+ */
+function isOpaqueRequestQuery(search: string): boolean {
+  if (!search.startsWith("?")) return false;
+  return OPAQUE_REQUEST_REF_RE.test(search.slice(1));
+}
+
+/**
  * Returns `candidate` when it is a valid authorization URL, or null. The final
  * validator applies to every candidate, from an OSC 8 URI or from a plain-text
  * reassembly. It requires the length cap {@link MAX_URL_LENGTH}, an exact
@@ -351,6 +368,7 @@ function validateAuthUrl(candidate: string): string | null {
   if (parsed.port !== "" || parsed.hash !== "") return null;
   const pair = `${parsed.origin}${parsed.pathname}`;
   if (!SETUP_TOKEN_AUTH_URLS.includes(pair as (typeof SETUP_TOKEN_AUTH_URLS)[number])) return null;
+  if (isOpaqueRequestQuery(parsed.search)) return candidate;
   if (!hasValidQuery(parsed)) return null;
   return candidate;
 }

@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { startLocalBrowserLogin } from "./local-ai-browser-login.js";
 import { resolveCodexCommand } from "../vendor/paperclip-runner/index.js";
+import { logger } from "../middleware/logger.js";
 
 vi.mock("../vendor/paperclip-runner/index.js", () => ({
   resolveCodexCommand: vi.fn(),
@@ -210,6 +211,24 @@ describe.skipIf(process.platform === "win32")("local browser subscription login"
     const credential = JSON.parse(await readFile(path.join(home, ".credentials.json"), "utf8"));
     expect(credential.claudeAiOauth.accessToken).toMatch(/^sk-ant-oat01-/);
     expect((await stat(path.join(home, ".credentials.json"))).mode & 0o777).toBe(0o600);
+  });
+
+  it("logs a fixed line when the Claude prompt is on screen but the sign-in screen is not recognized", async () => {
+    const info = vi.spyOn(logger, "info").mockImplementation(() => undefined as never);
+    const home = await fakeCli("claude", [
+      'printf "Welcome to Claude Code\\nBrowser didn\x27t open? Use the url below to sign in (c to copy)\\n"',
+      "printf 'https://claude.ai/oauth/authorize?unrecognized=shape\\n'",
+      'printf "Paste code here if prompted >\\n"',
+      'exec sleep 60',
+    ].join("\n"));
+    const login = startLocalBrowserLogin("anthropic", home);
+    try {
+      await vi.waitFor(() => expect(info).toHaveBeenCalledWith(
+        "[paperclip] Setup-token login: the browser-code prompt is on screen, but the parser did not recognize the sign-in screen.",
+      ), { timeout: 5000 });
+      expect(login.authorizationUrl).toBeUndefined();
+      expect(JSON.stringify(info.mock.calls)).not.toContain("unrecognized=shape");
+    } finally { login.abort(); }
   });
 
   it("reports a rejected Claude code while the CLI waits for a terminal retry", async () => {
